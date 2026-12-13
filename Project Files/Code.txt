@@ -1,0 +1,35 @@
+const REPORT_DATE = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+
+function checkRisks() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('Tasks');
+  const rows = sheet.getDataRange().getValues().slice(1);
+  const tz = ss.getSpreadsheetTimeZone();
+  const day = d => Date.parse(Utilities.formatDate(d, tz, 'yyyy-MM-dd')) / 86400000;
+  const today = Date.parse(REPORT_DATE) / 86400000;
+
+  const results = rows.map(r => {
+    const [id, name, owner, milestone, start, due, status, pct, priority, blocker, updated] = r;
+    if (status === 'Done') return ['Complete', ''];
+    if (!(start instanceof Date && due instanceof Date && updated instanceof Date))
+      return ['Check data', 'Missing or invalid date'];
+
+    const red = [], amber = [];
+    if (status === 'Blocked') red.push('Blocked: ' + (blocker || 'no reason given'));
+    if (day(due) < today) red.push('Overdue by ' + (today - day(due)) + ' days');
+    if (today - day(updated) > 7) amber.push('No update for ' + (today - day(updated)) + ' days');
+    if (status === 'Not Started' && day(start) < today) amber.push('Late to start');
+    const left = day(due) - today;
+    if (left >= 0 && left <= 5 && pct < 50) amber.push('Due in ' + left + ' days, only ' + pct + '% done');
+
+    const rating = red.length ? 'Red' : amber.length ? 'Amber' : 'Green';
+    return [rating, red.concat(amber).join('; ')];
+  });
+
+  sheet.getRange('L1:M1').setValues([['RAG', 'Reason']]).setFontWeight('bold');
+  sheet.getRange(2, 12, results.length, 2).setValues(results);
+
+  const colours = { Red: '#f4cccc', Amber: '#ffe599', Green: '#d9ead3', Complete: '#cfe2f3' };
+  sheet.getRange(2, 12, results.length, 1)
+    .setBackgrounds(results.map(x => [colours[x[0]] || '#ffffff']));
+}

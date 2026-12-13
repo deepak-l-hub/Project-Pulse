@@ -1,0 +1,49 @@
+function createStatusReport() {
+  checkRisks();
+  const rows = SpreadsheetApp.getActiveSpreadsheet()
+    .getSheetByName('Tasks').getDataRange().getValues().slice(1);
+
+  const count = rating => rows.filter(r => r[11] === rating).length;
+  const overall = count('Red') ? 'Red' : count('Amber') || count('Check data') ? 'Amber' : 'Green';
+  const summary = 'Overall: ' + overall + ' | Red ' + count('Red') + ', Amber ' + count('Amber') +
+    ', Green ' + count('Green') + ', Complete ' + count('Complete');
+
+  const risks = rows.filter(r => ['Red', 'Amber', 'Check data'].includes(r[11]))
+    .map(r => [r[0], r[1], 'Owner: ' + r[2], 'Milestone: ' + r[3],
+      'Priority: ' + r[8], r[11], r[12]].join(' | '));
+
+  const prompt = 'Write a weekly project status report dated ' + REPORT_DATE +
+    ' in plain text, no markdown, under 300 words. Sections: Summary, Top 5 Risks, ' +
+    'Suggested Mitigations, Next Actions. Use only the facts below. Do not invent ' +
+    'causes, dates or progress.\n\n' + summary + '\n' + risks.join('\n');
+
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  const response = UrlFetchApp.fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-goog-api-key': key },
+      payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+    });
+
+  const report = JSON.parse(response.getContentText()).candidates[0].content.parts[0].text;
+
+  GmailApp.createDraft(Session.getEffectiveUser().getEmail(),
+    'Project Pulse Weekly Status - ' + overall + ' - ' + REPORT_DATE,
+    summary + '\n\n' + report);
+    saveHistory([REPORT_DATE, overall, count('Red'), count('Amber'), count('Green'), count('Complete')]);
+}
+
+    function saveHistory(entry) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('History') || ss.insertSheet('History');
+  if (sheet.getLastRow() === 0)
+    sheet.appendRow(['Date', 'Overall', 'Red', 'Amber', 'Green', 'Complete']);
+
+  const dates = sheet.getDataRange().getDisplayValues().map(r => r[0]);
+  const found = dates.indexOf(entry[0]);
+  const row = found === -1 ? sheet.getLastRow() + 1 : found + 1;
+
+  sheet.getRange(row, 1).setNumberFormat('@');
+  sheet.getRange(row, 1, 1, entry.length).setValues([entry]);
+}  
